@@ -884,6 +884,11 @@ func (cfg *Cfg) applyEnvVariableOverrides(file *ini.File) error {
 			continue
 		}
 
+		// Skip feature_toggles env vars, they're handled by applyFeatureToggleEnvOverrides
+		if strings.HasPrefix(envKey, EnvSectionPrefix("feature_toggles")) {
+			continue
+		}
+
 		for _, m := range sectionMappings {
 			if strings.HasPrefix(envKey, m.prefix) {
 				keyName := strings.ToLower(envKey[len(m.prefix):])

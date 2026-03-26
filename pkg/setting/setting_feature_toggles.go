@@ -2,8 +2,11 @@ package setting
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"os"
 	"strconv"
+	"strings"
 
 	"gopkg.in/ini.v1"
 
@@ -15,11 +18,52 @@ import (
 // DefaultVariantName a placeholder name for config-based Feature Flags
 const DefaultVariantName = "default"
 
+// applyFeatureToggleEnvOverrides sets feature toggle values from GF_FEATURE_TOGGLES_<flagName>
+// env vars. GF_FEATURE_TOGGLES_ENABLE is handled specially for temporary
+// (deprecated) backwards compatibility.
+func (cfg *Cfg) applyFeatureToggleEnvOverrides() {
+	envPrefix := EnvSectionPrefix("feature_toggles")
+	section := cfg.Raw.Section("feature_toggles")
+
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(env, envPrefix) {
+			continue
+		}
+		before, after, ok := strings.Cut(env, "=")
+		if !ok {
+			continue
+		}
+		envKey := before
+		envValue := after
+
+		keyName := envKey[len(envPrefix):]
+		if keyName == "" {
+			continue
+		}
+
+		// The deprecated "enable" key (comma-separated list) uses an
+		// all-uppercase env var name (GF_FEATURE_TOGGLES_ENABLE). Lowercase
+		// it so it maps to the "enable" ini key expected by readFeatureToggles.
+		if strings.EqualFold(keyName, "enable") {
+			keyName = "enable"
+		}
+
+		section.Key(keyName).SetValue(envValue)
+		cfg.appliedEnvOverrides = append(cfg.appliedEnvOverrides,
+			fmt.Sprintf("%s=%s", envKey, RedactedValue(envKey, envValue)))
+	}
+}
+
 // Deprecated: should use `featuremgmt.FeatureToggles`
 func (cfg *Cfg) readFeatureToggles(iniFile *ini.File) error {
+	cfg.applyFeatureToggleEnvOverrides()
 	section := iniFile.Section("feature_toggles")
 	if section.Key("enable").String() != "" {
-		cfg.Logger.Warn("[Deprecated] The feature_toggles.enable configuration setting is deprecated. Use individual feature toggle entries (e.g. featureName = true) instead.")
+		if os.Getenv(EnvKey("feature_toggles", "enable")) != "" {
+			cfg.Logger.Warn("[Deprecated] The GF_FEATURE_TOGGLES_ENABLE environment variable is deprecated. Use individual GF_FEATURE_TOGGLES_<name>=true variables instead.")
+		} else {
+			cfg.Logger.Warn("[Deprecated] The feature_toggles.enable configuration setting is deprecated. Use individual feature toggle entries (e.g. featureName = true) instead.")
+		}
 	}
 	toggles, err := ReadFeatureTogglesFromInitFile(section)
 	if err != nil {
